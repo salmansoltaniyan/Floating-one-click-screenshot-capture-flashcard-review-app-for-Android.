@@ -466,7 +466,14 @@ private fun SessionControlCard(
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "نکته: در کادر تأیید اندروید گزینه «Entire screen / کل صفحه» را انتخاب کنید تا هنگام رفتن به اپ هوش مصنوعی هم عکس بگیرد.",
+                    text = "آبی = همین کارت  ·  سبز = کارت جدید  ·  لمس شماره = کوچک‌کردن",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "در کادر تأیید اندروید گزینه «Entire screen / کل صفحه» را بزنید تا هنگام رفتن به اپ هوش مصنوعی هم عکس بگیرد.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 18.sp

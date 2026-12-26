@@ -27,6 +27,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -77,7 +78,11 @@ class CaptureService : Service() {
 
     private val isCapturing = AtomicBoolean(false)
     private val frameLock = Any()
-    private var waitingForFrame = false
+    private var captureActive = false
+    private var captureStartMs = 0L
+    private var deliverImmediately = false
+    private var pendingCleanBitmap: Bitmap? = null
+    private var pendingFallbackBitmap: Bitmap? = null
     private var frameCallback: ((Bitmap?) -> Unit)? = null
     private var frameTimeoutRunnable: Runnable? = null
 
@@ -88,9 +93,8 @@ class CaptureService : Service() {
     private var statusBadge: TextView? = null
     private var bubbleText: TextView? = null
     private var undoButton: ImageView? = null
-    private var flashBanner: TextView? = null
-    private var currentCardButton: LinearLayout? = null
-    private var newCardButton: LinearLayout? = null
+    private var currentCardButton: FrameLayout? = null
+    private var newCardButton: FrameLayout? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var isCollapsed = false
 
@@ -172,6 +176,7 @@ class CaptureService : Service() {
                     return START_NOT_STICKY
                 }
 
+                isStopped = false
                 startForegroundCompat()
                 startProjection(resultCode, resultData)
                 return START_NOT_STICKY
@@ -265,20 +270,55 @@ class CaptureService : Service() {
                 null
             } ?: return@setOnImageAvailableListener
 
-            var shouldDeliver = false
+            val now = SystemClock.elapsedRealtime()
+            var mode = 0 // 0=idle, 1=store fallback, 2=store clean, 3=deliver now
             synchronized(frameLock) {
-                if (waitingForFrame) {
-                    waitingForFrame = false
-                    shouldDeliver = true
+                if (captureActive) {
+                    val elapsed = now - captureStartMs
+                    mode = when {
+                        deliverImmediately -> {
+                            captureActive = false
+                            deliverImmediately = false
+                            3
+                        }
+                        elapsed >= CLEAN_FRAME_DELAY_MS -> 2
+                        else -> 1
+                    }
                 }
             }
 
-            if (shouldDeliver) {
-                val bitmap = imageToBitmap(image)
+            if (mode == 0) {
                 image.close()
+                return@setOnImageAvailableListener
+            }
+
+            val bitmap = imageToBitmap(image)
+            image.close()
+
+            if (mode == 3) {
+                clearPendingBitmaps()
                 deliverCapturedBitmap(bitmap)
-            } else {
-                image.close()
+            } else if (bitmap != null) {
+                var deliverNow = false
+                synchronized(frameLock) {
+                    if (!captureActive) {
+                        bitmap.recycle()
+                    } else if (deliverImmediately) {
+                        captureActive = false
+                        deliverImmediately = false
+                        deliverNow = true
+                    } else if (mode == 2) {
+                        pendingCleanBitmap?.recycle()
+                        pendingCleanBitmap = bitmap
+                    } else {
+                        pendingFallbackBitmap?.recycle()
+                        pendingFallbackBitmap = bitmap
+                    }
+                }
+                if (deliverNow) {
+                    clearPendingBitmaps()
+                    deliverCapturedBitmap(bitmap)
+                }
             }
         }, handler)
 
@@ -315,86 +355,135 @@ class CaptureService : Service() {
             return
         }
 
+        val timeout = Runnable {
+            var timedOut = false
+            var fallback: Bitmap? = null
+            synchronized(frameLock) {
+                if (captureActive) {
+                    captureActive = false
+                    deliverImmediately = false
+                    fallback = pendingCleanBitmap ?: pendingFallbackBitmap
+                    pendingCleanBitmap = null
+                    pendingFallbackBitmap = null
+                    if (fallback == null) timedOut = true
+                }
+            }
+            if (timedOut) {
+                restoreOverlayAfterCapture()
+                isCapturing.set(false)
+                showFeedback("فریم جدید دریافت نشد، دوباره بزنید", isError = true)
+            } else if (fallback != null) {
+                deliverCapturedBitmap(fallback)
+            }
+        }
+
+        synchronized(frameLock) {
+            pendingCleanBitmap?.recycle()
+            pendingCleanBitmap = null
+            pendingFallbackBitmap?.recycle()
+            pendingFallbackBitmap = null
+
+            captureStartMs = SystemClock.elapsedRealtime()
+            captureActive = true
+            deliverImmediately = false
+            frameTimeoutRunnable = timeout
+            frameCallback = { bitmap ->
+                frameTimeoutRunnable?.let { handler.removeCallbacks(it) }
+                frameTimeoutRunnable = null
+
+                // Show overlay again immediately before compressing & saving.
+                restoreOverlayAfterCapture()
+
+                if (bitmap == null) {
+                    isCapturing.set(false)
+                    showFeedback("ذخیره تصویر ناموفق بود", isError = true)
+                } else {
+                    saveCapturedBitmap(bitmap, startNewCard)
+                }
+            }
+        }
+
         // Hide overlay so buttons never appear inside the captured screenshot.
         overlayRoot?.visibility = View.INVISIBLE
 
+        // After giving SurfaceFlinger time to composite without the overlay,
+        // deliver the cleanest captured frame immediately (or wait for the next one).
         handler.postDelayed({
             if (isStopped || mediaProjection == null) {
-                restoreOverlayAfterCapture()
-                isCapturing.set(false)
-                return@postDelayed
-            }
-
-            val reader = imageReader
-            if (reader == null) {
-                restoreOverlayAfterCapture()
-                isCapturing.set(false)
-                showFeedback("خطا در آماده‌سازی تصویر", isError = true)
-                return@postDelayed
-            }
-
-            val timeout = Runnable {
-                var timedOut = false
+                clearPendingBitmaps()
                 synchronized(frameLock) {
-                    if (waitingForFrame) {
-                        waitingForFrame = false
-                        timedOut = true
-                    }
+                    captureActive = false
+                    deliverImmediately = false
+                    frameCallback = null
                 }
-                if (timedOut) {
-                    restoreOverlayAfterCapture()
-                    isCapturing.set(false)
-                    showFeedback("فریم جدید دریافت نشد، دوباره بزنید", isError = true)
-                }
+                restoreOverlayAfterCapture()
+                isCapturing.set(false)
+                return@postDelayed
             }
 
+            var readyBitmap: Bitmap? = null
+            var staleToRecycle: Bitmap? = null
             synchronized(frameLock) {
-                frameCallback = { bitmap ->
-                    frameTimeoutRunnable?.let { handler.removeCallbacks(it) }
-                    frameTimeoutRunnable = null
-
-                    // Show overlay again immediately before compressing & saving.
-                    mainHandler.post {
-                        overlayRoot?.visibility = View.VISIBLE
-                    }
-
-                    if (bitmap == null) {
-                        isCapturing.set(false)
-                        showFeedback("ذخیره تصویر ناموفق بود", isError = true)
+                if (captureActive) {
+                    val chosen = pendingCleanBitmap ?: pendingFallbackBitmap
+                    if (chosen != null) {
+                        readyBitmap = chosen
+                        staleToRecycle = if (chosen === pendingCleanBitmap) pendingFallbackBitmap else pendingCleanBitmap
+                        pendingCleanBitmap = null
+                        pendingFallbackBitmap = null
+                        captureActive = false
+                        deliverImmediately = false
                     } else {
-                        saveCapturedBitmap(bitmap, startNewCard)
+                        deliverImmediately = true
                     }
                 }
-                waitingForFrame = true
-                frameTimeoutRunnable = timeout
             }
+            staleToRecycle?.recycle()
 
-            handler.postDelayed(timeout, 900L)
-
-            // Try acquiring a frame immediately in case SurfaceFlinger already queued one
-            // right after the overlay was hidden.
-            val immediateImage = try {
-                reader.acquireLatestImage()
-            } catch (_: Throwable) {
-                null
-            }
-            if (immediateImage != null) {
-                var shouldDeliver = false
-                synchronized(frameLock) {
-                    if (waitingForFrame) {
-                        waitingForFrame = false
-                        shouldDeliver = true
+            if (readyBitmap != null) {
+                deliverCapturedBitmap(readyBitmap)
+            } else {
+                // Still waiting for a frame on a very slow device; try latest image once too.
+                val reader = imageReader
+                val immediateImage = try {
+                    reader?.acquireLatestImage()
+                } catch (_: Throwable) {
+                    null
+                }
+                if (immediateImage != null) {
+                    var shouldDeliver = false
+                    synchronized(frameLock) {
+                        if (captureActive && deliverImmediately) {
+                            captureActive = false
+                            deliverImmediately = false
+                            shouldDeliver = true
+                        }
+                    }
+                    if (shouldDeliver) {
+                        val bmp = imageToBitmap(immediateImage)
+                        immediateImage.close()
+                        deliverCapturedBitmap(bmp)
+                    } else {
+                        immediateImage.close()
                     }
                 }
-                if (shouldDeliver) {
-                    val bitmap = imageToBitmap(immediateImage)
-                    immediateImage.close()
-                    deliverCapturedBitmap(bitmap)
-                } else {
-                    immediateImage.close()
-                }
             }
-        }, 170L)
+        }, CAPTURE_WAIT_MS)
+
+        handler.postDelayed(timeout, CAPTURE_TIMEOUT_MS)
+    }
+
+    private fun clearPendingBitmaps() {
+        var b1: Bitmap? = null
+        var b2: Bitmap? = null
+        synchronized(frameLock) {
+            b1 = pendingCleanBitmap
+            b2 = pendingFallbackBitmap
+            pendingCleanBitmap = null
+            pendingFallbackBitmap = null
+        }
+        b1?.recycle()
+        b2?.recycle()
     }
 
     private fun deliverCapturedBitmap(bitmap: Bitmap?) {
@@ -523,143 +612,116 @@ class CaptureService : Service() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
 
-        // === Expanded Panel ===
+        // === Ultra-compact single-row icon-only floating pill ===
         val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg(Color.parseColor("#E8111827"), dp(18).toFloat(), Color.parseColor("#44FFFFFF"), dp(1))
-            setPadding(dp(8), dp(6), dp(8), dp(8))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = panelBg(BORDER_NORMAL)
+            setPadding(dp(5), dp(4), dp(5), dp(4))
             elevation = dp(8).toFloat()
         }
 
-        // Header row (drag handle + badge + undo + minimize + close)
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(6))
-        }
-
-        val dot = View(this).apply {
-            background = roundedBg(Color.parseColor("#EF4444"), dp(5).toFloat())
-        }
-        header.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply {
-            marginEnd = dp(6)
-        })
-
+        // Compact badge (drag to move, tap to collapse to tiny bubble)
         val badge = TextView(this).apply {
-            text = "آماده"
+            text = "•"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
+            minWidth = dp(24)
+            setPadding(dp(5), dp(2), dp(5), dp(2))
+            background = roundedBg(Color.parseColor("#2A3A50"), dp(10).toFloat())
         }
         statusBadge = badge
-        header.addView(badge, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dp(6)
-        })
+        panel.addView(
+            badge,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(30)
+            ).apply { marginEnd = dp(5) }
+        )
 
-        val undoBtn = makeHeaderIconButton(R.drawable.ic_undo, "لغو آخرین عکس") {
-            undoLastCapture()
-        }.apply {
-            visibility = View.GONE
-        }
-        undoButton = undoBtn
-        header.addView(undoBtn, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
-            marginEnd = dp(2)
-        })
-
-        val minBtn = makeHeaderIconButton(R.drawable.ic_minimize, "کوچک کردن") {
-            setCollapsed(true)
-        }
-        header.addView(minBtn, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
-            marginEnd = dp(2)
-        })
-
-        val closeBtn = makeHeaderIconButton(R.drawable.ic_close, "بستن") {
-            stopSession(showToast = false)
-        }
-        header.addView(closeBtn, LinearLayout.LayoutParams(dp(26), dp(26)))
-
-        panel.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        // Main buttons row: "+ همین کارت" and "کارت جدید"
-        val buttonsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-
-        val currentBtn = makeCaptureButton(
+        // Icon-only button: Add screenshot to current card (Blue)
+        val currentBtn = makeIconCaptureButton(
             iconRes = R.drawable.ic_camera_add,
-            label = "همین کارت",
+            contentDesc = "همین کارت",
             bgHex = "#2563EB"
         ) {
             requestCapture(startNewCard = false)
         }
         currentCardButton = currentBtn
+        panel.addView(
+            currentBtn,
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(5) }
+        )
 
-        val newBtn = makeCaptureButton(
+        // Icon-only button: New card + screenshot (Green)
+        val newBtn = makeIconCaptureButton(
             iconRes = R.drawable.ic_new_card,
-            label = "کارت جدید",
+            contentDesc = "کارت جدید",
             bgHex = "#16A34A"
         ) {
             requestCapture(startNewCard = true)
         }
         newCardButton = newBtn
-
-        buttonsRow.addView(
-            currentBtn,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(42)
-            ).apply {
-                marginEnd = dp(6)
-            }
-        )
-        buttonsRow.addView(
-            newBtn,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(42)
-            )
-        )
-
-        panel.addView(buttonsRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        // Transient feedback pill inside panel
-        val feedback = TextView(this).apply {
-            visibility = View.GONE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            background = roundedBg(Color.parseColor("#CC16A34A"), dp(10).toFloat())
-        }
-        flashBanner = feedback
         panel.addView(
-            feedback,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
-            }
+            newBtn,
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(4) }
         )
 
-        // === Collapsed Bubble ===
+        // Tiny Undo icon (visible only right after a capture)
+        val undoBtn = makeMiniIconButton(R.drawable.ic_undo, "لغو آخرین عکس") {
+            undoLastCapture()
+        }.apply {
+            visibility = View.GONE
+        }
+        undoButton = undoBtn
+        panel.addView(
+            undoBtn,
+            LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(3) }
+        )
+
+        // Tiny Close icon
+        val closeBtn = makeMiniIconButton(R.drawable.ic_close, "بستن") {
+            stopSession(showToast = false)
+        }
+        panel.addView(closeBtn, LinearLayout.LayoutParams(dp(24), dp(24)))
+
+        // === Collapsed tiny bubble ===
         val bubble = FrameLayout(this).apply {
-            background = roundedBg(Color.parseColor("#E60F4C81"), dp(26).toFloat(), Color.parseColor("#88FFFFFF"), dp(2))
+            background = roundedBg(
+                Color.parseColor("#E60F4C81"),
+                dp(21).toFloat(),
+                Color.parseColor("#88FFFFFF"),
+                dp(1).coerceAtLeast(1)
+            )
             elevation = dp(8).toFloat()
             visibility = View.GONE
         }
         val bText = TextView(this).apply {
-            text = "📷"
+            text = "•"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         bubbleText = bText
-        bubble.addView(bText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        bubble.addView(
+            bText,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
 
-        root.addView(panel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(bubble, FrameLayout.LayoutParams(dp(52), dp(52)))
+        root.addView(
+            panel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        root.addView(bubble, FrameLayout.LayoutParams(dp(42), dp(42)))
 
         expandedPanel = panel
         collapsedBubble = bubble
@@ -681,12 +743,14 @@ class CaptureService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(16)
+            x = dp(12)
             y = dp(140)
         }
         overlayParams = params
 
-        attachDragListener(header, params, onTap = null)
+        // Drag from badge or panel background; tap badge to collapse.
+        attachDragListener(badge, params, onTap = { setCollapsed(true) })
+        attachDragListener(panel, params, onTap = null)
         attachDragListener(bubble, params, onTap = { setCollapsed(false) })
 
         updateOverlayLabels()
@@ -697,29 +761,29 @@ class CaptureService : Service() {
         }
     }
 
-    private fun makeHeaderIconButton(iconRes: Int, contentDesc: String, onClick: () -> Unit): ImageView {
+    private fun panelBg(borderColor: Int): GradientDrawable =
+        roundedBg(Color.parseColor("#E6111827"), dp(22).toFloat(), borderColor, dp(2))
+
+    private fun makeMiniIconButton(iconRes: Int, contentDesc: String, onClick: () -> Unit): ImageView {
         return ImageView(this).apply {
             setImageResource(iconRes)
             contentDescription = contentDesc
-            setColorFilter(Color.parseColor("#E5E7EB"))
+            setColorFilter(Color.parseColor("#CBD5E1"))
             setPadding(dp(4), dp(4), dp(4), dp(4))
-            background = roundedBg(Color.parseColor("#22FFFFFF"), dp(13).toFloat())
+            background = roundedBg(Color.parseColor("#24FFFFFF"), dp(12).toFloat())
             setOnClickListener { onClick() }
         }
     }
 
-    private fun makeCaptureButton(
+    private fun makeIconCaptureButton(
         iconRes: Int,
-        label: String,
+        contentDesc: String,
         bgHex: String,
         onClick: () -> Unit
-    ): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = roundedBg(Color.parseColor(bgHex), dp(12).toFloat())
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            minimumWidth = dp(98)
+    ): FrameLayout {
+        return FrameLayout(this).apply {
+            contentDescription = contentDesc
+            background = roundedBg(Color.parseColor(bgHex), dp(18).toFloat())
             isClickable = true
             isFocusable = true
 
@@ -727,19 +791,12 @@ class CaptureService : Service() {
                 setImageResource(iconRes)
                 setColorFilter(Color.WHITE)
             }
-            addView(icon, LinearLayout.LayoutParams(dp(18), dp(18)).apply {
-                marginEnd = dp(4)
-            })
-
-            val tv = TextView(this@CaptureService).apply {
-                text = label
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.DEFAULT_BOLD
-                maxLines = 1
-            }
-            addView(tv)
-
+            addView(
+                icon,
+                FrameLayout.LayoutParams(dp(20), dp(20)).apply {
+                    gravity = Gravity.CENTER
+                }
+            )
             setOnClickListener { onClick() }
         }
     }
@@ -817,34 +874,39 @@ class CaptureService : Service() {
     }
 
     private fun updateOverlayLabels() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { updateOverlayLabels() }
+            return
+        }
         val s = CaptureStateHolder.state.value
         if (s.activeCardNumber == null) {
-            statusBadge?.text = "آماده"
-            bubbleText?.text = "📷"
+            statusBadge?.text = "•"
+            bubbleText?.text = "•"
         } else {
-            statusBadge?.text = "کارت #${s.activeCardNumber} · ${s.activeImageCount} عکس"
-            bubbleText?.text = "#${s.activeCardNumber}"
+            statusBadge?.text = "${s.activeCardNumber}·${s.activeImageCount}"
+            bubbleText?.text = "${s.activeCardNumber}"
         }
         undoButton?.visibility = if (s.lastImageId != null) View.VISIBLE else View.GONE
+        overlayRoot?.post { clampOverlayPosition() }
     }
 
-    private val hideFeedbackRunnable = Runnable {
-        flashBanner?.visibility = View.GONE
+    private val resetFlashRunnable = Runnable {
+        expandedPanel?.background = panelBg(BORDER_NORMAL)
     }
 
     private fun showFeedback(message: String, isError: Boolean) {
-        val banner = flashBanner ?: return
-        mainHandler.removeCallbacks(hideFeedbackRunnable)
-        banner.text = message
-        banner.background = roundedBg(
-            Color.parseColor(if (isError) "#D9DC2626" else "#D916A34A"),
-            dp(10).toFloat()
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { showFeedback(message, isError) }
+            return
+        }
+        mainHandler.removeCallbacks(resetFlashRunnable)
+        expandedPanel?.background = panelBg(
+            if (isError) BORDER_ERROR else BORDER_SUCCESS
         )
-        banner.visibility = View.VISIBLE
-        if (isCollapsed) {
+        mainHandler.postDelayed(resetFlashRunnable, 450L)
+        if (isError) {
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
-        mainHandler.postDelayed(hideFeedbackRunnable, 1300L)
     }
 
     private fun vibrateShort() {
@@ -875,18 +937,19 @@ class CaptureService : Service() {
         statusBadge = null
         bubbleText = null
         undoButton = null
-        flashBanner = null
         currentCardButton = null
         newCardButton = null
     }
 
     private fun cleanupProjection() {
         synchronized(frameLock) {
-            waitingForFrame = false
+            captureActive = false
+            deliverImmediately = false
             frameCallback = null
             frameTimeoutRunnable?.let { captureHandler?.removeCallbacks(it) }
             frameTimeoutRunnable = null
         }
+        clearPendingBitmaps()
 
         try {
             virtualDisplay?.release()
@@ -911,7 +974,7 @@ class CaptureService : Service() {
     private fun stopSession(showToast: Boolean, toastMessage: String? = null) {
         if (isStopped) return
         isStopped = true
-        mainHandler.removeCallbacks(hideFeedbackRunnable)
+        mainHandler.removeCallbacks(resetFlashRunnable)
         removeOverlay()
         cleanupProjection()
         captureThread?.quitSafely()
@@ -1041,5 +1104,13 @@ class CaptureService : Service() {
 
         private const val CHANNEL_ID = "capture_session_channel"
         private const val NOTIFICATION_ID = 1001
+
+        private const val CLEAN_FRAME_DELAY_MS = 70L
+        private const val CAPTURE_WAIT_MS = 220L
+        private const val CAPTURE_TIMEOUT_MS = 1200L
+
+        private val BORDER_NORMAL = Color.parseColor("#44FFFFFF")
+        private val BORDER_SUCCESS = Color.parseColor("#FF22C55E")
+        private val BORDER_ERROR = Color.parseColor("#FFEF4444")
     }
 }
