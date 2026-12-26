@@ -38,6 +38,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.salman.screenshotsaver.capture.CaptureService
 import com.salman.screenshotsaver.capture.CaptureStateHolder
 import com.salman.screenshotsaver.data.CardFolder
+import com.salman.screenshotsaver.data.CardSortOrder
+import com.salman.screenshotsaver.data.sortCards
 import com.salman.screenshotsaver.ui.HomeScreen
 import com.salman.screenshotsaver.ui.ReviewScreen
 import com.salman.screenshotsaver.ui.theme.ScreenshotSaverTheme
@@ -67,6 +69,13 @@ class MainActivity : ComponentActivity() {
                     var selectedFolder by rememberSaveable { mutableStateOf<CardFolder?>(null) }
                     var activeReviewCardId by rememberSaveable { mutableStateOf<Long?>(null) }
                     var showUpdateDialog by remember { mutableStateOf(false) }
+
+                    val prefs = remember(context) {
+                        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+                    }
+                    var sortOrder by remember {
+                        mutableStateOf(CardSortOrder.fromPref(prefs.getString("sort_order", null)))
+                    }
 
                     LaunchedEffect(Unit) {
                         Updater.checkSilently()
@@ -164,9 +173,10 @@ class MainActivity : ComponentActivity() {
                         Unit
                     }
 
-                    val visibleCards = remember(allCards, selectedFolder) {
-                        if (selectedFolder == null) allCards
+                    val visibleCards = remember(allCards, selectedFolder, sortOrder) {
+                        val filtered = if (selectedFolder == null) allCards
                         else allCards.filter { it.folder == selectedFolder }
+                        sortCards(filtered, sortOrder)
                     }
 
                     val reviewCard = remember(allCards, activeReviewCardId) {
@@ -279,6 +289,11 @@ class MainActivity : ComponentActivity() {
                             allCards = allCards,
                             selectedFolder = selectedFolder,
                             onSelectFolder = { selectedFolder = it },
+                            sortOrder = sortOrder,
+                            onSelectSortOrder = { order ->
+                                sortOrder = order
+                                prefs.edit().putString("sort_order", order.prefValue).apply()
+                            },
                             captureState = captureState,
                             hasOverlayPermission = hasOverlayPermission,
                             hasNotificationPermission = hasNotificationPermission,

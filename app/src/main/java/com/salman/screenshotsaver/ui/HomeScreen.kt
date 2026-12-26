@@ -30,6 +30,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -65,7 +67,10 @@ import com.salman.screenshotsaver.BuildConfig
 import com.salman.screenshotsaver.R
 import com.salman.screenshotsaver.capture.CaptureSessionState
 import com.salman.screenshotsaver.data.CardFolder
+import com.salman.screenshotsaver.data.CardSortOrder
 import com.salman.screenshotsaver.data.QuestionCard
+import com.salman.screenshotsaver.data.formatCardDateTime
+import com.salman.screenshotsaver.data.sortCards
 import com.salman.screenshotsaver.ui.theme.color
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,6 +79,8 @@ fun HomeScreen(
     allCards: List<QuestionCard>,
     selectedFolder: CardFolder?,
     onSelectFolder: (CardFolder?) -> Unit,
+    sortOrder: CardSortOrder,
+    onSelectSortOrder: (CardSortOrder) -> Unit,
     captureState: CaptureSessionState,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
@@ -87,8 +94,9 @@ fun HomeScreen(
     onMergeCards: (sourceCardIds: List<Long>, targetCardId: Long) -> Unit,
     onDeleteCards: (cardIds: List<Long>) -> Unit
 ) {
-    val visibleCards = remember(allCards, selectedFolder) {
-        if (selectedFolder == null) allCards else allCards.filter { it.folder == selectedFolder }
+    val visibleCards = remember(allCards, selectedFolder, sortOrder) {
+        val filtered = if (selectedFolder == null) allCards else allCards.filter { it.folder == selectedFolder }
+        sortCards(filtered, sortOrder)
     }
 
     val counts = remember(allCards) {
@@ -103,6 +111,7 @@ fun HomeScreen(
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var showMergeConfirm by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
 
     fun exitSelection() {
         selectionMode = false
@@ -224,39 +233,108 @@ fun HomeScreen(
                 onStopCapture = onStopCapture
             )
 
-            // Folder filter chips
+            // Folder filter chips + sort button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
-                    selected = selectedFolder == null,
-                    onClick = { onSelectFolder(null) },
-                    label = { Text("همه (${allCards.size})") }
-                )
-                CardFolder.entries.forEach { folder ->
-                    val folderColor = folder.color()
-                    val count = counts[folder] ?: 0
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
-                        selected = selectedFolder == folder,
-                        onClick = { onSelectFolder(folder) },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(folderColor)
-                            )
-                        },
-                        label = { Text("${folder.label} ($count)") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = folderColor.copy(alpha = 0.16f),
-                            selectedLabelColor = folderColor
-                        )
+                        selected = selectedFolder == null,
+                        onClick = { onSelectFolder(null) },
+                        label = { Text("همه (${allCards.size})") }
                     )
+                    CardFolder.entries.forEach { folder ->
+                        val folderColor = folder.color()
+                        val count = counts[folder] ?: 0
+                        FilterChip(
+                            selected = selectedFolder == folder,
+                            onClick = { onSelectFolder(folder) },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(folderColor)
+                                )
+                            },
+                            label = { Text("${folder.label} ($count)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = folderColor.copy(alpha = 0.16f),
+                                selectedLabelColor = folderColor
+                            )
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        IconButton(
+                            onClick = { showSortMenu = true },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sort),
+                                contentDescription = "مرتب‌سازی",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false }
+                    ) {
+                        CardSortOrder.entries.forEach { option ->
+                            val selected = option == sortOrder
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option.label,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                },
+                                leadingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_check),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    onSelectSortOrder(option)
+                                    showSortMenu = false
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -694,7 +772,7 @@ private fun QuestionCardTile(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Box(
                         modifier = Modifier
@@ -702,11 +780,20 @@ private fun QuestionCardTile(
                             .clip(CircleShape)
                             .background(folderColor)
                     )
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = card.folder.label,
                         color = folderColor,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = formatCardDateTime(card.lastImageTime),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp,
+                        maxLines = 1
                     )
                 }
 

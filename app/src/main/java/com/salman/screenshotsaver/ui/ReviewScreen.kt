@@ -72,6 +72,7 @@ import com.salman.screenshotsaver.R
 import com.salman.screenshotsaver.data.CardFolder
 import com.salman.screenshotsaver.data.CardImage
 import com.salman.screenshotsaver.data.QuestionCard
+import com.salman.screenshotsaver.data.formatCardDateTime
 import com.salman.screenshotsaver.ui.theme.color
 import kotlinx.coroutines.launch
 
@@ -151,9 +152,9 @@ fun ReviewScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp
                         )
-                        if (images.isNotEmpty()) {
+                        if (images.isNotEmpty() && currentImage != null) {
                             Text(
-                                text = "عکس ${safeCurrentIndex + 1} از ${images.size}",
+                                text = "عکس ${safeCurrentIndex + 1} از ${images.size}  ·  ${formatCardDateTime(currentImage.createdAt)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -665,7 +666,7 @@ private fun CardPickerDialog(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${target.images.size} عکس · ${target.folder.label}",
+                                    text = "${target.images.size} عکس · ${target.folder.label} · ${formatCardDateTime(target.lastImageTime)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = target.folder.color()
                                 )
