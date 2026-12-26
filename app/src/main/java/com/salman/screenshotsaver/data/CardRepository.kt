@@ -264,6 +264,27 @@ class CardRepository(private val context: Context) {
         refreshInMemory()
     }
 
+    suspend fun resetReviewCount(cardId: Long) = withContext(Dispatchers.IO) {
+        synchronized(dbLock) {
+            val db = dbHelper.writableDatabase
+            db.execSQL(
+                "UPDATE ${AppDatabaseHelper.TABLE_CARDS} SET ${AppDatabaseHelper.COL_REVIEW_COUNT} = 0 WHERE ${AppDatabaseHelper.COL_ID} = ?",
+                arrayOf(cardId)
+            )
+        }
+        refreshInMemory()
+    }
+
+    suspend fun resetAllReviewCounts() = withContext(Dispatchers.IO) {
+        synchronized(dbLock) {
+            val db = dbHelper.writableDatabase
+            db.execSQL(
+                "UPDATE ${AppDatabaseHelper.TABLE_CARDS} SET ${AppDatabaseHelper.COL_REVIEW_COUNT} = 0"
+            )
+        }
+        refreshInMemory()
+    }
+
     suspend fun deleteCard(cardId: Long) = withContext(Dispatchers.IO) {
         val pathsToDelete = synchronized(dbLock) {
             val db = dbHelper.writableDatabase

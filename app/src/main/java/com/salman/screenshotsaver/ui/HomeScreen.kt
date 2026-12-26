@@ -36,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -92,6 +93,7 @@ fun HomeScreen(
     onStopCapture: () -> Unit,
     onOpenCard: (QuestionCard) -> Unit,
     onMarkReviewed: (cardId: Long) -> Unit,
+    onResetAllReviews: () -> Unit,
     onMergeCards: (sourceCardIds: List<Long>, targetCardId: Long) -> Unit,
     onDeleteCards: (cardIds: List<Long>) -> Unit
 ) {
@@ -113,6 +115,8 @@ fun HomeScreen(
     var showMergeConfirm by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showResetAllReviewsConfirm by remember { mutableStateOf(false) }
+    val hasAnyReviews = remember(allCards) { allCards.any { it.reviewCount > 0 } }
 
     fun exitSelection() {
         selectionMode = false
@@ -335,6 +339,30 @@ fun HomeScreen(
                                 }
                             )
                         }
+                        if (hasAnyReviews) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "صفر کردن همه مرورها",
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_undo),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showSortMenu = false
+                                    showResetAllReviewsConfirm = true
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -394,6 +422,28 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showResetAllReviewsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetAllReviewsConfirm = false },
+            title = { Text("صفر کردن همه مرورها") },
+            text = { Text("تعداد دفعات مرور تمام کارت‌ها صفر شود؟ (هیچ عکس یا کارتی حذف نمی‌شود.)") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onResetAllReviews()
+                        showResetAllReviewsConfirm = false
+                    }
+                ) {
+                    Text("صفر کن")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetAllReviewsConfirm = false }) { Text("لغو") }
+            }
+        )
     }
 
     if (showDeleteConfirm && selectedIds.isNotEmpty()) {

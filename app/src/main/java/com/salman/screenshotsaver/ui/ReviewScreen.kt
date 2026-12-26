@@ -90,6 +90,7 @@ fun ReviewScreen(
     onNextCard: () -> Unit,
     onChangeFolder: (CardFolder) -> Unit,
     onMarkReviewed: () -> Unit,
+    onResetReview: () -> Unit,
     onSaveNote: (String) -> Unit,
     onDeleteCard: () -> Unit,
     onDeleteImage: (CardImage) -> Unit,
@@ -127,6 +128,7 @@ fun ReviewScreen(
     var showNoteDialog by remember { mutableStateOf(false) }
     var showMoveImageDialog by remember { mutableStateOf(false) }
     var showMergeDialog by remember { mutableStateOf(false) }
+    var showResetReviewDialog by remember { mutableStateOf(false) }
 
     val otherCards = remember(allCards, card.id) {
         allCards.filter { it.id != card.id }
@@ -468,38 +470,59 @@ fun ReviewScreen(
                         }
                     }
 
-                    // Mark reviewed button with counter
+                    // Mark reviewed button with counter (+ optional reset icon)
                     val reviewed = card.reviewCount > 0
-                    FilledTonalButton(
-                        onClick = onMarkReviewed,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (reviewed) {
-                                Color(0xFF16A34A).copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            contentColor = if (reviewed) {
-                                Color(0xFF15803D)
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp),
-                        shape = RoundedCornerShape(10.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_check),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "مرور شد (${card.reviewCount})",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
+                        FilledTonalButton(
+                            onClick = onMarkReviewed,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (reviewed) {
+                                    Color(0xFF16A34A).copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = if (reviewed) {
+                                    Color(0xFF15803D)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "مرور شد (${card.reviewCount})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                        if (reviewed) {
+                            OutlinedButton(
+                                onClick = { showResetReviewDialog = true },
+                                contentPadding = PaddingValues(0.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(width = 44.dp, height = 40.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_undo),
+                                    contentDescription = "صفر کردن تعداد مرور",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
 
                     // Previous / Next Card navigation
@@ -539,6 +562,28 @@ fun ReviewScreen(
                 }
             }
         }
+    }
+
+    if (showResetReviewDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetReviewDialog = false },
+            title = { Text("صفر کردن تعداد مرور") },
+            text = { Text("تعداد دفعات مرور کارت #${card.number} از ${card.reviewCount} به 0 برگردد؟") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onResetReview()
+                        showResetReviewDialog = false
+                    }
+                ) {
+                    Text("صفر کن")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetReviewDialog = false }) { Text("لغو") }
+            }
+        )
     }
 
     if (showDeleteCardDialog) {

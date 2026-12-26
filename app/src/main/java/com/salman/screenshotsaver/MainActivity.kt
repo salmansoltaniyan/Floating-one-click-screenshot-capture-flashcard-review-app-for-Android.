@@ -215,6 +215,12 @@ class MainActivity : ComponentActivity() {
                                     repository.incrementReviewCount(reviewCard.id)
                                 }
                             },
+                            onResetReview = {
+                                scope.launch {
+                                    repository.resetReviewCount(reviewCard.id)
+                                    Toast.makeText(context, "تعداد مرور صفر شد", Toast.LENGTH_SHORT).show()
+                                }
+                            },
                             onSaveNote = { note ->
                                 scope.launch {
                                     repository.updateCardNote(reviewCard.id, note)
@@ -319,6 +325,12 @@ class MainActivity : ComponentActivity() {
                             onMarkReviewed = { cardId ->
                                 scope.launch {
                                     repository.incrementReviewCount(cardId)
+                                }
+                            },
+                            onResetAllReviews = {
+                                scope.launch {
+                                    repository.resetAllReviewCounts()
+                                    Toast.makeText(context, "تعداد مرور تمام کارت‌ها صفر شد", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             onMergeCards = { sourceIds, targetId ->
