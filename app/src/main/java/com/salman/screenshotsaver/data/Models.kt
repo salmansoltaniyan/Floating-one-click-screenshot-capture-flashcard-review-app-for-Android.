@@ -25,6 +25,8 @@ enum class CardSortOrder(
 ) {
     NEWEST_FIRST("NEWEST_FIRST", "جدیدترین (آخرین عکس)"),
     OLDEST_FIRST("OLDEST_FIRST", "قدیمی‌ترین (آخرین عکس)"),
+    REVIEW_COUNT_ASC("REVIEW_COUNT_ASC", "کمترین مرور (اولویت مرور)"),
+    REVIEW_COUNT_DESC("REVIEW_COUNT_DESC", "بیشترین مرور"),
     NUMBER_DESC("NUMBER_DESC", "شماره کارت (نزولی)"),
     NUMBER_ASC("NUMBER_ASC", "شماره کارت (صعودی)");
 
@@ -47,6 +49,7 @@ data class QuestionCard(
     val number: Int,
     val folder: CardFolder,
     val note: String,
+    val reviewCount: Int = 0,
     val createdAt: Long,
     val updatedAt: Long,
     val images: List<CardImage>
@@ -70,6 +73,12 @@ fun sortCards(cards: List<QuestionCard>, order: CardSortOrder): List<QuestionCar
         )
         CardSortOrder.OLDEST_FIRST -> cards.sortedWith(
             compareBy<QuestionCard> { it.lastImageTime }.thenBy { it.number }
+        )
+        CardSortOrder.REVIEW_COUNT_ASC -> cards.sortedWith(
+            compareBy<QuestionCard> { it.reviewCount }.thenByDescending { it.lastImageTime }
+        )
+        CardSortOrder.REVIEW_COUNT_DESC -> cards.sortedWith(
+            compareByDescending<QuestionCard> { it.reviewCount }.thenByDescending { it.lastImageTime }
         )
         CardSortOrder.NUMBER_DESC -> cards.sortedWith(
             compareByDescending<QuestionCard> { it.number }.thenByDescending { it.lastImageTime }

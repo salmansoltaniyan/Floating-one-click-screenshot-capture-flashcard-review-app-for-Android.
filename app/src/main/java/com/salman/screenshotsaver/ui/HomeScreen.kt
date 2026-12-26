@@ -91,6 +91,7 @@ fun HomeScreen(
     onStartCapture: () -> Unit,
     onStopCapture: () -> Unit,
     onOpenCard: (QuestionCard) -> Unit,
+    onMarkReviewed: (cardId: Long) -> Unit,
     onMergeCards: (sourceCardIds: List<Long>, targetCardId: Long) -> Unit,
     onDeleteCards: (cardIds: List<Long>) -> Unit
 ) {
@@ -386,7 +387,8 @@ fun HomeScreen(
                                     selectionMode = true
                                     selectedIds = setOf(card.id)
                                 }
-                            }
+                            },
+                            onMarkReviewed = { onMarkReviewed(card.id) }
                         )
                     }
                 }
@@ -630,7 +632,8 @@ private fun QuestionCardTile(
     isActiveInOverlay: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onMarkReviewed: () -> Unit
 ) {
     val coverPath = card.images.firstOrNull()?.filePath
     val bitmap = rememberLocalImageBitmap(filePath = coverPath, maxSizePx = 540)
@@ -806,6 +809,47 @@ private fun QuestionCardTile(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                val reviewed = card.reviewCount > 0
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (reviewed) {
+                        Color(0xFF16A34A).copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .combinedClickable(
+                            enabled = !selectionMode,
+                            onClick = onMarkReviewed,
+                            onLongClick = onLongClick
+                        )
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = null,
+                            tint = if (reviewed) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "مرور شد (${card.reviewCount})",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (reviewed) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

@@ -77,6 +77,7 @@ class CardRepository(private val context: Context) {
                    ${AppDatabaseHelper.COL_NUMBER},
                    ${AppDatabaseHelper.COL_FOLDER},
                    ${AppDatabaseHelper.COL_NOTE},
+                   ${AppDatabaseHelper.COL_REVIEW_COUNT},
                    ${AppDatabaseHelper.COL_CREATED_AT},
                    ${AppDatabaseHelper.COL_UPDATED_AT}
             FROM ${AppDatabaseHelper.TABLE_CARDS}
@@ -92,8 +93,9 @@ class CardRepository(private val context: Context) {
                         number = cursor.getInt(1),
                         folder = CardFolder.fromDb(cursor.getString(2)),
                         note = cursor.getString(3) ?: "",
-                        createdAt = cursor.getLong(4),
-                        updatedAt = cursor.getLong(5),
+                        reviewCount = cursor.getInt(4),
+                        createdAt = cursor.getLong(5),
+                        updatedAt = cursor.getLong(6),
                         images = imagesByCard[id] ?: emptyList()
                     )
                 )
@@ -246,6 +248,17 @@ class CardRepository(private val context: Context) {
                 values,
                 "${AppDatabaseHelper.COL_ID} = ?",
                 arrayOf(cardId.toString())
+            )
+        }
+        refreshInMemory()
+    }
+
+    suspend fun incrementReviewCount(cardId: Long) = withContext(Dispatchers.IO) {
+        synchronized(dbLock) {
+            val db = dbHelper.writableDatabase
+            db.execSQL(
+                "UPDATE ${AppDatabaseHelper.TABLE_CARDS} SET ${AppDatabaseHelper.COL_REVIEW_COUNT} = ${AppDatabaseHelper.COL_REVIEW_COUNT} + 1 WHERE ${AppDatabaseHelper.COL_ID} = ?",
+                arrayOf(cardId)
             )
         }
         refreshInMemory()
@@ -410,6 +423,8 @@ class CardRepository(private val context: Context) {
 
                 val sourceNote = getCardNoteLocked(db, sourceCardId)
                 val targetNote = getCardNoteLocked(db, targetCardId)
+                val sourceReview = getCardReviewCountLocked(db, sourceCardId)
+                val targetReview = getCardReviewCountLocked(db, targetCardId)
 
                 val sourceImageIds = mutableListOf<Long>()
                 db.rawQuery(
@@ -445,6 +460,7 @@ class CardRepository(private val context: Context) {
                     AppDatabaseHelper.TABLE_CARDS,
                     ContentValues().apply {
                         put(AppDatabaseHelper.COL_NOTE, mergedNote)
+                        put(AppDatabaseHelper.COL_REVIEW_COUNT, maxOf(targetReview, sourceReview))
                         put(AppDatabaseHelper.COL_UPDATED_AT, System.currentTimeMillis())
                     },
                     "${AppDatabaseHelper.COL_ID} = ?",
@@ -503,6 +519,15 @@ class CardRepository(private val context: Context) {
             arrayOf(cardId.toString())
         ).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getString(0) ?: "" else ""
+        }
+    }
+
+    private fun getCardReviewCountLocked(db: android.database.sqlite.SQLiteDatabase, cardId: Long): Int {
+        db.rawQuery(
+            "SELECT ${AppDatabaseHelper.COL_REVIEW_COUNT} FROM ${AppDatabaseHelper.TABLE_CARDS} WHERE ${AppDatabaseHelper.COL_ID} = ?",
+            arrayOf(cardId.toString())
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
     }
 

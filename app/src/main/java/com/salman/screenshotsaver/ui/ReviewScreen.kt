@@ -89,6 +89,7 @@ fun ReviewScreen(
     onPreviousCard: () -> Unit,
     onNextCard: () -> Unit,
     onChangeFolder: (CardFolder) -> Unit,
+    onMarkReviewed: () -> Unit,
     onSaveNote: (String) -> Unit,
     onDeleteCard: () -> Unit,
     onDeleteImage: (CardImage) -> Unit,
@@ -465,6 +466,40 @@ fun ReviewScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                    }
+
+                    // Mark reviewed button with counter
+                    val reviewed = card.reviewCount > 0
+                    FilledTonalButton(
+                        onClick = onMarkReviewed,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (reviewed) {
+                                Color(0xFF16A34A).copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            contentColor = if (reviewed) {
+                                Color(0xFF15803D)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "مرور شد (${card.reviewCount})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
                     }
 
                     // Previous / Next Card navigation

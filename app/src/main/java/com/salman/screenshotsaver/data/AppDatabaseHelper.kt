@@ -20,6 +20,7 @@ class AppDatabaseHelper(context: Context) :
                 $COL_NUMBER INTEGER NOT NULL,
                 $COL_FOLDER TEXT NOT NULL,
                 $COL_NOTE TEXT NOT NULL DEFAULT '',
+                $COL_REVIEW_COUNT INTEGER NOT NULL DEFAULT 0,
                 $COL_CREATED_AT INTEGER NOT NULL,
                 $COL_UPDATED_AT INTEGER NOT NULL
             )
@@ -41,12 +42,16 @@ class AppDatabaseHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Future migrations go here.
+        if (oldVersion < 2) {
+            db.execSQL(
+                "ALTER TABLE $TABLE_CARDS ADD COLUMN $COL_REVIEW_COUNT INTEGER NOT NULL DEFAULT 0"
+            )
+        }
     }
 
     companion object {
         const val DB_NAME = "screenshot_cards.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
 
         const val TABLE_CARDS = "cards"
         const val TABLE_IMAGES = "card_images"
@@ -55,6 +60,7 @@ class AppDatabaseHelper(context: Context) :
         const val COL_NUMBER = "number"
         const val COL_FOLDER = "folder"
         const val COL_NOTE = "note"
+        const val COL_REVIEW_COUNT = "review_count"
         const val COL_CREATED_AT = "created_at"
         const val COL_UPDATED_AT = "updated_at"
 

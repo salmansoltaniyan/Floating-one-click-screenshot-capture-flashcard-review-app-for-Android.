@@ -210,6 +210,11 @@ class MainActivity : ComponentActivity() {
                                     repository.setCardFolder(reviewCard.id, folder)
                                 }
                             },
+                            onMarkReviewed = {
+                                scope.launch {
+                                    repository.incrementReviewCount(reviewCard.id)
+                                }
+                            },
                             onSaveNote = { note ->
                                 scope.launch {
                                     repository.updateCardNote(reviewCard.id, note)
@@ -311,6 +316,11 @@ class MainActivity : ComponentActivity() {
                             onStartCapture = startCapture,
                             onStopCapture = stopCapture,
                             onOpenCard = { card -> activeReviewCardId = card.id },
+                            onMarkReviewed = { cardId ->
+                                scope.launch {
+                                    repository.incrementReviewCount(cardId)
+                                }
+                            },
                             onMergeCards = { sourceIds, targetId ->
                                 scope.launch {
                                     sourceIds.forEach { srcId ->
