@@ -84,7 +84,8 @@ fun HomeScreen(
     onStartCapture: () -> Unit,
     onStopCapture: () -> Unit,
     onOpenCard: (QuestionCard) -> Unit,
-    onMergeCards: (sourceCardIds: List<Long>, targetCardId: Long) -> Unit
+    onMergeCards: (sourceCardIds: List<Long>, targetCardId: Long) -> Unit,
+    onDeleteCards: (cardIds: List<Long>) -> Unit
 ) {
     val visibleCards = remember(allCards, selectedFolder) {
         if (selectedFolder == null) allCards else allCards.filter { it.folder == selectedFolder }
@@ -101,6 +102,7 @@ fun HomeScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var showMergeConfirm by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     fun exitSelection() {
         selectionMode = false
@@ -116,8 +118,10 @@ fun HomeScreen(
                 title = {
                     if (selectionMode) {
                         Text(
-                            text = "${selectedIds.size} کارت انتخاب شد",
-                            fontWeight = FontWeight.Bold
+                            text = "${selectedIds.size} انتخاب",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     } else {
                         Column {
@@ -141,10 +145,27 @@ fun HomeScreen(
                 actions = {
                     if (selectionMode) {
                         TextButton(
-                            onClick = { showMergeConfirm = true },
-                            enabled = selectedIds.size >= 2
+                            onClick = { showDeleteConfirm = true },
+                            enabled = selectedIds.isNotEmpty(),
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
                         ) {
-                            Text("ادغام", fontWeight = FontWeight.Bold)
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("حذف", fontWeight = FontWeight.Bold)
+                        }
+                        if (allCards.size >= 2) {
+                            TextButton(
+                                onClick = { showMergeConfirm = true },
+                                enabled = selectedIds.size >= 2
+                            ) {
+                                Text("ادغام", fontWeight = FontWeight.Bold)
+                            }
                         }
                         IconButton(onClick = { exitSelection() }) {
                             Icon(
@@ -153,15 +174,15 @@ fun HomeScreen(
                             )
                         }
                     } else {
-                        if (allCards.size >= 2) {
+                        if (allCards.isNotEmpty()) {
                             TextButton(onClick = { selectionMode = true }) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_merge),
+                                    painter = painterResource(R.drawable.ic_check),
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("ادغام")
+                                Text("انتخاب")
                             }
                         }
                         IconButton(onClick = onCheckUpdate) {
@@ -241,7 +262,7 @@ fun HomeScreen(
 
             if (selectionMode) {
                 Text(
-                    text = "کارت‌های هم‌سوال را انتخاب کنید و «ادغام» را بزنید تا عکس‌ها در یک کارت جمع شوند.",
+                    text = "کارت‌های مورد نظر را انتخاب کنید و «حذف» یا «ادغام» (۲ کارت به بالا) را بزنید.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -293,6 +314,46 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm && selectedIds.isNotEmpty()) {
+        val chosen = allCards.filter { it.id in selectedIds }
+        val totalImages = chosen.sumOf { it.images.size }
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = {
+                Text(
+                    if (chosen.size == 1) "حذف کارت #${chosen.first().number}"
+                    else "حذف ${chosen.size} کارت"
+                )
+            },
+            text = {
+                Text(
+                    if (chosen.size == 1) {
+                        "آیا مطمئن هستید که این کارت و تمام $totalImages عکس آن حذف شوند؟"
+                    } else {
+                        "آیا مطمئن هستید که ${chosen.size} کارت انتخاب‌شده (مجموعاً $totalImages عکس) حذف شوند؟"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onDeleteCards(chosen.map { it.id })
+                        showDeleteConfirm = false
+                        exitSelection()
+                    }
+                ) {
+                    Text("حذف")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("لغو")
+                }
+            }
+        )
     }
 
     if (showMergeConfirm && selectedIds.size >= 2) {

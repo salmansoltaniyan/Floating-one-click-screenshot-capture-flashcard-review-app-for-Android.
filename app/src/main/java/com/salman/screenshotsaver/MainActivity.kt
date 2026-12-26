@@ -303,6 +303,27 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Toast.makeText(context, "کارت‌ها ادغام شدند", Toast.LENGTH_SHORT).show()
                                 }
+                            },
+                            onDeleteCards = { cardIds ->
+                                scope.launch {
+                                    val activeId = CaptureStateHolder.state.value.activeCardId
+                                    cardIds.forEach { id ->
+                                        repository.deleteCard(id)
+                                    }
+                                    if (activeId != null && activeId in cardIds) {
+                                        CaptureStateHolder.update {
+                                            it.copy(
+                                                activeCardId = null,
+                                                activeCardNumber = null,
+                                                activeImageCount = 0,
+                                                lastImageId = null
+                                            )
+                                        }
+                                    }
+                                    val msg = if (cardIds.size == 1) "کارت حذف شد"
+                                    else "${cardIds.size} کارت حذف شد"
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
                             }
                         )
                     }
