@@ -1,0 +1,306 @@
+package com.salman.screenshotsaver
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.salman.screenshotsaver.capture.CaptureService
+import com.salman.screenshotsaver.capture.CaptureStateHolder
+import com.salman.screenshotsaver.data.CardFolder
+import com.salman.screenshotsaver.ui.HomeScreen
+import com.salman.screenshotsaver.ui.ReviewScreen
+import com.salman.screenshotsaver.ui.theme.ScreenshotSaverTheme
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val repository = (application as ScreenshotSaverApp).repository
+
+        setContent {
+            ScreenshotSaverTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    val context = LocalContext.current
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    val scope = rememberCoroutineScope()
+
+                    val allCards by repository.cards.collectAsState()
+                    val captureState by CaptureStateHolder.state.collectAsState()
+
+                    var selectedFolder by rememberSaveable { mutableStateOf<CardFolder?>(null) }
+                    var activeReviewCardId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+                    var hasOverlayPermission by remember {
+                        mutableStateOf(Settings.canDrawOverlays(context))
+                    }
+                    var hasNotificationPermission by remember {
+                        mutableStateOf(checkNotificationPermission(context))
+                    }
+
+                    // Re-check permissions when returning from Android Settings.
+                    DisposableEffect(lifecycleOwner) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                hasOverlayPermission = Settings.canDrawOverlays(context)
+                                hasNotificationPermission = checkNotificationPermission(context)
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    }
+
+                    val notificationLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.RequestPermission()
+                    ) { granted ->
+                        hasNotificationPermission = granted
+                    }
+
+                    val screenCaptureLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.StartActivityForResult()
+                    ) { result ->
+                        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                            val startIntent = Intent(context, CaptureService::class.java).apply {
+                                action = CaptureService.ACTION_START
+                                putExtra(CaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                                putExtra(CaptureService.EXTRA_RESULT_DATA, result.data)
+                            }
+                            ContextCompat.startForegroundService(context, startIntent)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "اجازه ضبط صفحه داده نشد",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+
+                    val galleryLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.PickVisualMedia()
+                    ) { uri ->
+                        val targetCardId = activeReviewCardId
+                        if (uri != null && targetCardId != null) {
+                            scope.launch {
+                                val ok = repository.importUriToCard(targetCardId, uri)
+                                if (ok) {
+                                    Toast.makeText(context, "عکس اضافه شد", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "افزودن عکس ناموفق بود", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
+
+                    val requestOverlayPermission = {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        context.startActivity(intent)
+                    }
+
+                    val requestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+
+                    val startCapture = {
+                        if (!Settings.canDrawOverlays(context)) {
+                            requestOverlayPermission()
+                        } else {
+                            val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                                as MediaProjectionManager
+                            screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+                        }
+                    }
+
+                    val stopCapture = {
+                        val stopIntent = Intent(context, CaptureService::class.java).apply {
+                            action = CaptureService.ACTION_STOP
+                        }
+                        context.startService(stopIntent)
+                        Unit
+                    }
+
+                    val visibleCards = remember(allCards, selectedFolder) {
+                        if (selectedFolder == null) allCards
+                        else allCards.filter { it.folder == selectedFolder }
+                    }
+
+                    val reviewCard = remember(allCards, activeReviewCardId) {
+                        activeReviewCardId?.let { id -> allCards.firstOrNull { it.id == id } }
+                    }
+
+                    if (reviewCard != null) {
+                        BackHandler { activeReviewCardId = null }
+
+                        val currentPos = visibleCards.indexOfFirst { it.id == reviewCard.id }
+                        val canPrev = currentPos > 0
+                        val canNext = currentPos >= 0 && currentPos < visibleCards.lastIndex
+
+                        ReviewScreen(
+                            card = reviewCard,
+                            allCards = allCards,
+                            canGoPrevious = canPrev,
+                            canGoNext = canNext,
+                            isCaptureRunning = captureState.isRunning,
+                            isActiveInOverlay = captureState.isRunning &&
+                                captureState.activeCardId == reviewCard.id,
+                            onBack = { activeReviewCardId = null },
+                            onPreviousCard = {
+                                if (canPrev) activeReviewCardId = visibleCards[currentPos - 1].id
+                            },
+                            onNextCard = {
+                                if (canNext) activeReviewCardId = visibleCards[currentPos + 1].id
+                            },
+                            onChangeFolder = { folder ->
+                                scope.launch {
+                                    repository.setCardFolder(reviewCard.id, folder)
+                                }
+                            },
+                            onSaveNote = { note ->
+                                scope.launch {
+                                    repository.updateCardNote(reviewCard.id, note)
+                                }
+                            },
+                            onDeleteCard = {
+                                val nextAfterDelete = when {
+                                    canNext -> visibleCards[currentPos + 1].id
+                                    canPrev -> visibleCards[currentPos - 1].id
+                                    else -> null
+                                }
+                                val deletedId = reviewCard.id
+                                scope.launch {
+                                    repository.deleteCard(deletedId)
+                                    if (CaptureStateHolder.state.value.activeCardId == deletedId) {
+                                        CaptureStateHolder.update {
+                                            it.copy(
+                                                activeCardId = null,
+                                                activeCardNumber = null,
+                                                activeImageCount = 0,
+                                                lastImageId = null
+                                            )
+                                        }
+                                    }
+                                    activeReviewCardId = nextAfterDelete
+                                }
+                            },
+                            onDeleteImage = { img ->
+                                scope.launch {
+                                    val stillExists = repository.deleteImage(img.id)
+                                    if (!stillExists) {
+                                        activeReviewCardId = null
+                                    }
+                                }
+                            },
+                            onMoveImageToCard = { imageId, targetCardId ->
+                                scope.launch {
+                                    val stillExists = repository.moveImageToCard(imageId, targetCardId)
+                                    Toast.makeText(context, "عکس منتقل شد", Toast.LENGTH_SHORT).show()
+                                    if (!stillExists) {
+                                        activeReviewCardId = targetCardId
+                                    }
+                                }
+                            },
+                            onMergeIntoCard = { targetCardId ->
+                                scope.launch {
+                                    repository.mergeCards(
+                                        sourceCardId = reviewCard.id,
+                                        targetCardId = targetCardId
+                                    )
+                                    activeReviewCardId = targetCardId
+                                    Toast.makeText(context, "کارت‌ها ادغام شدند", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onAddFromGallery = {
+                                galleryLauncher.launch(
+                                    PickVisualMediaRequest(
+                                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
+                                )
+                            },
+                            onActivateInOverlay = {
+                                val intent = Intent(context, CaptureService::class.java).apply {
+                                    action = CaptureService.ACTION_SET_ACTIVE_CARD
+                                    putExtra(CaptureService.EXTRA_CARD_ID, reviewCard.id)
+                                }
+                                context.startService(intent)
+                                Toast.makeText(
+                                    context,
+                                    "کارت #${reviewCard.number} روی دکمه شناور فعال شد",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                    } else {
+                        HomeScreen(
+                            allCards = allCards,
+                            selectedFolder = selectedFolder,
+                            onSelectFolder = { selectedFolder = it },
+                            captureState = captureState,
+                            hasOverlayPermission = hasOverlayPermission,
+                            hasNotificationPermission = hasNotificationPermission,
+                            onRequestOverlayPermission = requestOverlayPermission,
+                            onRequestNotificationPermission = requestNotificationPermission,
+                            onStartCapture = startCapture,
+                            onStopCapture = stopCapture,
+                            onOpenCard = { card -> activeReviewCardId = card.id },
+                            onMergeCards = { sourceIds, targetId ->
+                                scope.launch {
+                                    sourceIds.forEach { srcId ->
+                                        repository.mergeCards(srcId, targetId)
+                                    }
+                                    Toast.makeText(context, "کارت‌ها ادغام شدند", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun checkNotificationPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+}

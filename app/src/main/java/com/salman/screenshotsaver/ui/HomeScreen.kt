@@ -1,0 +1,687 @@
+package com.salman.screenshotsaver.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.salman.screenshotsaver.R
+import com.salman.screenshotsaver.capture.CaptureSessionState
+import com.salman.screenshotsaver.data.CardFolder
+import com.salman.screenshotsaver.data.QuestionCard
+import com.salman.screenshotsaver.ui.theme.color
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    allCards: List<QuestionCard>,
+    selectedFolder: CardFolder?,
+    onSelectFolder: (CardFolder?) -> Unit,
+    captureState: CaptureSessionState,
+    hasOverlayPermission: Boolean,
+    hasNotificationPermission: Boolean,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onStartCapture: () -> Unit,
+    onStopCapture: () -> Unit,
+    onOpenCard: (QuestionCard) -> Unit,
+    onMergeCards: (sourceCardIds: List<Long>, targetCardId: Long) -> Unit
+) {
+    val visibleCards = remember(allCards, selectedFolder) {
+        if (selectedFolder == null) allCards else allCards.filter { it.folder == selectedFolder }
+    }
+
+    val counts = remember(allCards) {
+        mapOf(
+            CardFolder.HIGH to allCards.count { it.folder == CardFolder.HIGH },
+            CardFolder.MEDIUM to allCards.count { it.folder == CardFolder.MEDIUM },
+            CardFolder.LEARNED to allCards.count { it.folder == CardFolder.LEARNED }
+        )
+    }
+
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    var showMergeConfirm by remember { mutableStateOf(false) }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                title = {
+                    if (selectionMode) {
+                        Text(
+                            text = "${selectedIds.size} کارت انتخاب شد",
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Column {
+                            Text(
+                                text = "مرور سوالات",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp
+                            )
+                            Text(
+                                text = if (allCards.isEmpty()) "آماده ضبط اسکرین‌شات" else "${allCards.size} کارت ذخیره شده",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    if (selectionMode) {
+                        TextButton(
+                            onClick = { showMergeConfirm = true },
+                            enabled = selectedIds.size >= 2
+                        ) {
+                            Text("ادغام", fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { exitSelection() }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = "لغو انتخاب"
+                            )
+                        }
+                    } else if (allCards.size >= 2) {
+                        TextButton(onClick = { selectionMode = true }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_merge),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("ادغام")
+                        }
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            // Session Control Card
+            SessionControlCard(
+                captureState = captureState,
+                hasOverlayPermission = hasOverlayPermission,
+                hasNotificationPermission = hasNotificationPermission,
+                onRequestOverlayPermission = onRequestOverlayPermission,
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onStartCapture = onStartCapture,
+                onStopCapture = onStopCapture
+            )
+
+            // Folder filter chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedFolder == null,
+                    onClick = { onSelectFolder(null) },
+                    label = { Text("همه (${allCards.size})") }
+                )
+                CardFolder.entries.forEach { folder ->
+                    val folderColor = folder.color()
+                    val count = counts[folder] ?: 0
+                    FilterChip(
+                        selected = selectedFolder == folder,
+                        onClick = { onSelectFolder(folder) },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(folderColor)
+                            )
+                        },
+                        label = { Text("${folder.label} ($count)") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = folderColor.copy(alpha = 0.16f),
+                            selectedLabelColor = folderColor
+                        )
+                    )
+                }
+            }
+
+            if (selectionMode) {
+                Text(
+                    text = "کارت‌های هم‌سوال را انتخاب کنید و «ادغام» را بزنید تا عکس‌ها در یک کارت جمع شوند.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (visibleCards.isEmpty()) {
+                EmptyStateBox(
+                    hasAnyCards = allCards.isNotEmpty(),
+                    selectedFolder = selectedFolder
+                )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(visibleCards, key = { it.id }) { card ->
+                        val isSelected = card.id in selectedIds
+                        val isActiveInOverlay = captureState.isRunning && captureState.activeCardId == card.id
+                        QuestionCardTile(
+                            card = card,
+                            isSelected = isSelected,
+                            isActiveInOverlay = isActiveInOverlay,
+                            selectionMode = selectionMode,
+                            onClick = {
+                                if (selectionMode) {
+                                    selectedIds = if (isSelected) {
+                                        selectedIds - card.id
+                                    } else {
+                                        selectedIds + card.id
+                                    }
+                                } else {
+                                    onOpenCard(card)
+                                }
+                            },
+                            onLongClick = {
+                                if (!selectionMode) {
+                                    selectionMode = true
+                                    selectedIds = setOf(card.id)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showMergeConfirm && selectedIds.size >= 2) {
+        val chosen = allCards.filter { it.id in selectedIds }.sortedBy { it.number }
+        val target = chosen.first()
+        val sources = chosen.drop(1)
+        AlertDialog(
+            onDismissRequest = { showMergeConfirm = false },
+            title = { Text("ادغام کارت‌ها") },
+            text = {
+                Text(
+                    "تمام عکس‌های کارت‌های انتخاب‌شده داخل کارت #${target.number} (مجموعاً ${chosen.sumOf { it.images.size }} عکس) ادغام می‌شوند."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onMergeCards(sources.map { it.id }, target.id)
+                        showMergeConfirm = false
+                        exitSelection()
+                    }
+                ) {
+                    Text("تأیید ادغام")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMergeConfirm = false }) {
+                    Text("لغو")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SessionControlCard(
+    captureState: CaptureSessionState,
+    hasOverlayPermission: Boolean,
+    hasNotificationPermission: Boolean,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onStartCapture: () -> Unit,
+    onStopCapture: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (captureState.isRunning) {
+                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = if (captureState.isRunning) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+        } else {
+            null
+        },
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            if (captureState.isRunning) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFEF4444))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "دکمه شناور فعال است",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        val status = if (captureState.activeCardNumber == null) {
+                            "برای اولین اسکرین‌شات روی یکی از دکمه‌های شناور بزنید"
+                        } else {
+                            "کارت فعال: #${captureState.activeCardNumber} (${captureState.activeImageCount} عکس) · این جلسه: ${captureState.sessionCaptures} عکس"
+                        }
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(
+                        onClick = onStopCapture,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDC2626),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_stop),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("توقف")
+                    }
+                }
+            } else {
+                if (!hasOverlayPermission || !hasNotificationPermission) {
+                    Text(
+                        text = "مجوزهای لازم قبل از شروع:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!hasOverlayPermission) {
+                            FilledTonalButton(
+                                onClick = onRequestOverlayPermission,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("نمایش روی اپ‌ها", fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                        if (!hasNotificationPermission) {
+                            OutlinedButton(
+                                onClick = onRequestNotificationPermission,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("اعلان (پیشنهادی)", fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                Button(
+                    onClick = if (hasOverlayPermission) onStartCapture else onRequestOverlayPermission,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (hasOverlayPermission) Color(0xFF16A34A) else MaterialTheme.colorScheme.primary
+                    )
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_play),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (hasOverlayPermission) {
+                            "شروع ضبط با دکمه شناور"
+                        } else {
+                            "فعال‌سازی نمایش روی اپ‌های دیگر"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "نکته: در کادر تأیید اندروید گزینه «Entire screen / کل صفحه» را انتخاب کنید تا هنگام رفتن به اپ هوش مصنوعی هم عکس بگیرد.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuestionCardTile(
+    card: QuestionCard,
+    isSelected: Boolean,
+    isActiveInOverlay: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val coverPath = card.images.firstOrNull()?.filePath
+    val bitmap = rememberLocalImageBitmap(filePath = coverPath, maxSizePx = 540)
+    val folderColor = card.folder.color()
+
+    val borderStroke = when {
+        isSelected -> BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
+        isActiveInOverlay -> BorderStroke(2.dp, Color(0xFF2563EB))
+        else -> null
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            ),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = borderStroke,
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.78f)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "کارت ${card.number}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_gallery),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+
+                // Subtle bottom gradient for badge readability
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                            )
+                        )
+                )
+
+                // Card number badge
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = "#${card.number}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+
+                // Selection indicator or active overlay dot
+                if (selectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                } else if (isActiveInOverlay) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF2563EB),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = "فعال",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                // Photo count badge
+                Text(
+                    text = "${card.images.size} عکس",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+            }
+
+            // Bottom metadata bar
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(folderColor)
+                    )
+                    Text(
+                        text = card.folder.label,
+                        color = folderColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (card.note.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = card.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyStateBox(
+    hasAnyCards: Boolean,
+    selectedFolder: CardFolder?
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(64.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(
+                            if (hasAnyCards) R.drawable.ic_folder else R.drawable.ic_camera_add
+                        ),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = if (hasAnyCards && selectedFolder != null) {
+                    "کارتی در پوشه «${selectedFolder.label}» نیست"
+                } else {
+                    "هنوز هیچ کارتی ذخیره نشده"
+                },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (hasAnyCards) {
+                    "می‌توانید از نوار بالا پوشه دیگری انتخاب کنید یا سطح اهمیت کارت‌ها را تغییر دهید."
+                } else {
+                    "دکمه «شروع ضبط با دکمه شناور» را بزنید، وارد اپ رانندگی شوید و با دکمه «کارت جدید» یا «همین کارت» اسکرین‌شات بگیرید."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                lineHeight = 20.sp
+            )
+        }
+    }
+}
