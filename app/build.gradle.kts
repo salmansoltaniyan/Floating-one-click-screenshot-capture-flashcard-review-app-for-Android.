@@ -13,7 +13,21 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = (project.findProperty("versionName") as String?) ?: "1.0.0"
+        versionName = (project.findProperty("versionName") as String?) ?: "1.0.dev"
+        buildConfigField(
+            "String",
+            "UPDATE_REPO",
+            "\"salmansoltaniyan/Floating-one-click-screenshot-capture-flashcard-review-app-for-Android.\""
+        )
+    }
+
+    signingConfigs {
+        create("ci") {
+            storeFile = rootProject.file("ci-signing.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
@@ -23,7 +37,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (rootProject.file("ci-signing.keystore").exists()) {
+                signingConfigs.getByName("ci")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

@@ -20,6 +20,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,8 @@ import com.salman.screenshotsaver.data.CardFolder
 import com.salman.screenshotsaver.ui.HomeScreen
 import com.salman.screenshotsaver.ui.ReviewScreen
 import com.salman.screenshotsaver.ui.theme.ScreenshotSaverTheme
+import com.salman.screenshotsaver.update.UpdateDialog
+import com.salman.screenshotsaver.update.Updater
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -59,9 +62,15 @@ class MainActivity : ComponentActivity() {
 
                     val allCards by repository.cards.collectAsState()
                     val captureState by CaptureStateHolder.state.collectAsState()
+                    val updateState by Updater.state.collectAsState()
 
                     var selectedFolder by rememberSaveable { mutableStateOf<CardFolder?>(null) }
                     var activeReviewCardId by rememberSaveable { mutableStateOf<Long?>(null) }
+                    var showUpdateDialog by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(Unit) {
+                        Updater.checkSilently()
+                    }
 
                     var hasOverlayPermission by remember {
                         mutableStateOf(Settings.canDrawOverlays(context))
@@ -273,6 +282,15 @@ class MainActivity : ComponentActivity() {
                             captureState = captureState,
                             hasOverlayPermission = hasOverlayPermission,
                             hasNotificationPermission = hasNotificationPermission,
+                            hasUpdateAvailable = updateState is Updater.State.Available,
+                            onCheckUpdate = {
+                                showUpdateDialog = true
+                                if (updateState !is Updater.State.Available &&
+                                    updateState !is Updater.State.Downloading
+                                ) {
+                                    Updater.startCheck(scope)
+                                }
+                            },
                             onRequestOverlayPermission = requestOverlayPermission,
                             onRequestNotificationPermission = requestNotificationPermission,
                             onStartCapture = startCapture,
@@ -287,6 +305,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
+                    }
+
+                    if (showUpdateDialog) {
+                        UpdateDialog(onClose = { showUpdateDialog = false })
                     }
                 }
             }

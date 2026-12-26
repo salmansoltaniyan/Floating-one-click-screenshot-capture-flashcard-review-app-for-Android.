@@ -1,4 +1,4 @@
-name: Build APK
+name: Build and release APK
 
 on:
   push:
@@ -8,6 +8,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -27,13 +31,40 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
-      - name: Build Debug APK
-        run: gradle assembleDebug -PversionCode=$VERSION_CODE -PversionName=$VERSION_NAME --stacktrace
+      - name: Restore signing key
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_B64" ]; then
+            echo "ERROR: SIGNING_KEYSTORE_B64 secret is missing!" >&2
+            exit 1
+          fi
+          echo "$SIGNING_KEYSTORE_B64" | tr -d '\r\n' | base64 -d > ci-signing.keystore
+          keytool -list -keystore ci-signing.keystore -storepass android
+
+      - name: Build Release APK
+        run: gradle assembleRelease -PversionCode=$VERSION_CODE -PversionName=$VERSION_NAME --stacktrace
+
+      - name: Verify APK signature
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk ScreenshotSaver-$VERSION_NAME.apk
+        run: cp app/build/outputs/apk/release/app-release.apk ScreenshotSaver-$VERSION_NAME.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: ScreenshotSaver-apk
           path: ScreenshotSaver-*.apk
+
+      - name: Publish release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: v${{ env.VERSION_NAME }}
+          body: ${{ github.event.head_commit.message }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: ScreenshotSaver-*.apk

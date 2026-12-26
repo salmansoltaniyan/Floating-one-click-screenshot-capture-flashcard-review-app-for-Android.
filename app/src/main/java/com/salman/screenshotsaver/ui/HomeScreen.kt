@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.salman.screenshotsaver.BuildConfig
 import com.salman.screenshotsaver.R
 import com.salman.screenshotsaver.capture.CaptureSessionState
 import com.salman.screenshotsaver.data.CardFolder
@@ -76,6 +77,8 @@ fun HomeScreen(
     captureState: CaptureSessionState,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
+    hasUpdateAvailable: Boolean,
+    onCheckUpdate: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onStartCapture: () -> Unit,
@@ -124,7 +127,11 @@ fun HomeScreen(
                                 fontSize = 20.sp
                             )
                             Text(
-                                text = if (allCards.isEmpty()) "آماده ضبط اسکرین‌شات" else "${allCards.size} کارت ذخیره شده",
+                                text = if (allCards.isEmpty()) {
+                                    "نسخه ${BuildConfig.VERSION_NAME}"
+                                } else {
+                                    "${allCards.size} کارت · نسخه ${BuildConfig.VERSION_NAME}"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -145,15 +152,34 @@ fun HomeScreen(
                                 contentDescription = "لغو انتخاب"
                             )
                         }
-                    } else if (allCards.size >= 2) {
-                        TextButton(onClick = { selectionMode = true }) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_merge),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("ادغام")
+                    } else {
+                        if (allCards.size >= 2) {
+                            TextButton(onClick = { selectionMode = true }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_merge),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("ادغام")
+                            }
+                        }
+                        IconButton(onClick = onCheckUpdate) {
+                            Box {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_update),
+                                    contentDescription = "بررسی آپدیت"
+                                )
+                                if (hasUpdateAvailable) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFDC2626))
+                                            .align(Alignment.TopEnd)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
