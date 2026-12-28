@@ -99,11 +99,14 @@ class CaptureService : Service() {
     private var isCollapsed = false
 
     private var isStopped = false
+    private var isUserStopping = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             mainHandler.post {
-                stopSession(showToast = false)
+                if (!isStopped && !isUserStopping) {
+                    pauseSessionForRelock()
+                }
             }
         }
 
@@ -130,6 +133,7 @@ class CaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                isUserStopping = true
                 stopSession(showToast = false)
                 return START_NOT_STICKY
             }
@@ -176,9 +180,20 @@ class CaptureService : Service() {
                     return START_NOT_STICKY
                 }
 
+                val resumeSession = intent.getBooleanExtra(EXTRA_RESUME_SESSION, false)
+                val pendingCapture = intent.getBooleanExtra(EXTRA_PENDING_CAPTURE, false)
+                val pendingStartNewCard = intent.getBooleanExtra(EXTRA_PENDING_START_NEW_CARD, false)
+
                 isStopped = false
-                startForegroundCompat()
-                startProjection(resultCode, resultData)
+                isUserStopping = false
+                startForegroundProjectionCompat()
+                startProjection(
+                    resultCode = resultCode,
+                    data = resultData,
+                    resumeSession = resumeSession,
+                    pendingCapture = pendingCapture,
+                    pendingStartNewCard = pendingStartNewCard
+                )
                 return START_NOT_STICKY
             }
 
@@ -189,7 +204,7 @@ class CaptureService : Service() {
         }
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundProjectionCompat() {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -202,7 +217,48 @@ class CaptureService : Service() {
         }
     }
 
-    private fun startProjection(resultCode: Int, data: Intent) {
+    private fun startForegroundPausedCompat() {
+        val notification = buildNotification()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Throwable) {
+            updateNotification()
+        }
+    }
+
+    private fun pauseSessionForRelock() {
+        if (isStopped || isUserStopping) return
+        cleanupProjection()
+        CaptureStateHolder.update {
+            it.copy(
+                isRunning = true,
+                isPausedNeedsPermission = true
+            )
+        }
+        startForegroundPausedCompat()
+        if (overlayRoot == null && Settings.canDrawOverlays(this)) {
+            showOverlay()
+        } else {
+            updateOverlayLabels()
+        }
+        updateNotification()
+    }
+
+    private fun startProjection(
+        resultCode: Int,
+        data: Intent,
+        resumeSession: Boolean,
+        pendingCapture: Boolean,
+        pendingStartNewCard: Boolean
+    ) {
         try {
             cleanupProjection()
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -219,20 +275,43 @@ class CaptureService : Service() {
             val (w, h) = getRealScreenSize()
             setupVirtualDisplay(w, h, getDisplayDensity())
 
-            CaptureStateHolder.update {
-                CaptureSessionState(
-                    isRunning = true,
-                    activeCardId = null,
-                    activeCardNumber = null,
-                    activeImageCount = 0,
-                    sessionCaptures = 0,
-                    lastImageId = null,
-                    lastError = null
-                )
+            if (resumeSession) {
+                CaptureStateHolder.update {
+                    it.copy(
+                        isRunning = true,
+                        isPausedNeedsPermission = false,
+                        lastError = null
+                    )
+                }
+            } else {
+                CaptureStateHolder.update {
+                    CaptureSessionState(
+                        isRunning = true,
+                        isPausedNeedsPermission = false,
+                        activeCardId = null,
+                        activeCardNumber = null,
+                        activeImageCount = 0,
+                        sessionCaptures = 0,
+                        lastImageId = null,
+                        lastError = null
+                    )
+                }
             }
 
-            showOverlay()
+            if (overlayRoot == null) {
+                showOverlay()
+            } else {
+                updateOverlayLabels()
+            }
             updateNotification()
+
+            if (pendingCapture) {
+                mainHandler.postDelayed({
+                    if (!isStopped && mediaProjection != null && !CaptureStateHolder.state.value.isPausedNeedsPermission) {
+                        requestCapture(startNewCard = pendingStartNewCard)
+                    }
+                }, 420L)
+            }
         } catch (t: Throwable) {
             CaptureStateHolder.update { it.copy(isRunning = false, lastError = t.message) }
             stopSession(showToast = true, toastMessage = "خطا در شروع ضبط صفحه")
@@ -346,7 +425,23 @@ class CaptureService : Service() {
     }
 
     private fun requestCapture(startNewCard: Boolean) {
-        if (isStopped || mediaProjection == null) return
+        if (isStopped) return
+        if (mediaProjection == null || CaptureStateHolder.state.value.isPausedNeedsPermission) {
+            // Android revoked MediaProjection on screen lock; ask once right over the current app
+            // and automatically take the requested screenshot right after approval.
+            try {
+                startActivity(
+                    CapturePermissionActivity.createIntent(
+                        context = this,
+                        pendingCapture = true,
+                        pendingStartNewCard = startNewCard
+                    )
+                )
+            } catch (_: Throwable) {
+                Toast.makeText(this, "برای ادامه، اپ را باز کنید و روی ادامه بزنید", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         if (!isCapturing.compareAndSet(false, true)) return
 
         val handler = captureHandler
@@ -683,6 +778,7 @@ class CaptureService : Service() {
 
         // Tiny Close icon
         val closeBtn = makeMiniIconButton(R.drawable.ic_close, "بستن") {
+            isUserStopping = true
             stopSession(showToast = false)
         }
         panel.addView(closeBtn, LinearLayout.LayoutParams(dp(24), dp(24)))
@@ -879,19 +975,29 @@ class CaptureService : Service() {
             return
         }
         val s = CaptureStateHolder.state.value
+        val paused = s.isPausedNeedsPermission
+        val prefix = if (paused) "↻" else ""
         if (s.activeCardNumber == null) {
-            statusBadge?.text = "•"
-            bubbleText?.text = "•"
+            statusBadge?.text = if (paused) "↻" else "•"
+            bubbleText?.text = if (paused) "↻" else "•"
         } else {
-            statusBadge?.text = "${s.activeCardNumber}·${s.activeImageCount}"
-            bubbleText?.text = "${s.activeCardNumber}"
+            statusBadge?.text = "$prefix${s.activeCardNumber}·${s.activeImageCount}"
+            bubbleText?.text = "$prefix${s.activeCardNumber}"
         }
+        expandedPanel?.background = panelBg(if (paused) BORDER_PAUSED else BORDER_NORMAL)
+        collapsedBubble?.background = roundedBg(
+            Color.parseColor(if (paused) "#E6D97706" else "#E60F4C81"),
+            dp(21).toFloat(),
+            Color.parseColor("#88FFFFFF"),
+            dp(1).coerceAtLeast(1)
+        )
         undoButton?.visibility = if (s.lastImageId != null) View.VISIBLE else View.GONE
         overlayRoot?.post { clampOverlayPosition() }
     }
 
     private val resetFlashRunnable = Runnable {
-        expandedPanel?.background = panelBg(BORDER_NORMAL)
+        val paused = CaptureStateHolder.state.value.isPausedNeedsPermission
+        expandedPanel?.background = panelBg(if (paused) BORDER_PAUSED else BORDER_NORMAL)
     }
 
     private fun showFeedback(message: String, isError: Boolean) {
@@ -1033,10 +1139,18 @@ class CaptureService : Service() {
 
     private fun buildNotification(): Notification {
         val s = CaptureStateHolder.state.value
-        val contentText = if (s.activeCardNumber == null) {
-            "دکمه شناور فعال است — روی «کارت جدید» یا «همین کارت» بزنید"
+        val title = if (s.isPausedNeedsPermission) {
+            "دکمه شناور آماده ادامه است"
         } else {
-            "کارت #${s.activeCardNumber} (${s.activeImageCount} عکس) · مجموع: ${s.sessionCaptures}"
+            "مرور سوالات فعال است"
+        }
+        val contentText = when {
+            s.isPausedNeedsPermission ->
+                "پس از قفل صفحه، روی دکمه شناور بزنید تا ضبط ادامه یابد"
+            s.activeCardNumber == null ->
+                "دکمه شناور فعال است — روی «کارت جدید» یا «همین کارت» بزنید"
+            else ->
+                "کارت #${s.activeCardNumber} (${s.activeImageCount} عکس) · مجموع: ${s.sessionCaptures}"
         }
 
         val openIntent = PendingIntent.getActivity(
@@ -1057,7 +1171,7 @@ class CaptureService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_capture)
-            .setContentTitle("مرور سوالات فعال است")
+            .setContentTitle(title)
             .setContentText(contentText)
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -1101,6 +1215,9 @@ class CaptureService : Service() {
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val EXTRA_CARD_ID = "extra_card_id"
+        const val EXTRA_RESUME_SESSION = "extra_resume_session"
+        const val EXTRA_PENDING_CAPTURE = "extra_pending_capture"
+        const val EXTRA_PENDING_START_NEW_CARD = "extra_pending_start_new_card"
 
         private const val CHANNEL_ID = "capture_session_channel"
         private const val NOTIFICATION_ID = 1001
@@ -1110,6 +1227,7 @@ class CaptureService : Service() {
         private const val CAPTURE_TIMEOUT_MS = 1200L
 
         private val BORDER_NORMAL = Color.parseColor("#44FFFFFF")
+        private val BORDER_PAUSED = Color.parseColor("#FFF59E0B")
         private val BORDER_SUCCESS = Color.parseColor("#FF22C55E")
         private val BORDER_ERROR = Color.parseColor("#FFEF4444")
     }

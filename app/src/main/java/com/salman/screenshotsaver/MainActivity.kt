@@ -9,6 +9,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -87,6 +88,9 @@ class MainActivity : ComponentActivity() {
                     var hasNotificationPermission by remember {
                         mutableStateOf(checkNotificationPermission(context))
                     }
+                    var hasBatteryUnrestricted by remember {
+                        mutableStateOf(isIgnoringBatteryOptimizations(context))
+                    }
 
                     // Re-check permissions when returning from Android Settings.
                     DisposableEffect(lifecycleOwner) {
@@ -94,6 +98,7 @@ class MainActivity : ComponentActivity() {
                             if (event == Lifecycle.Event.ON_RESUME) {
                                 hasOverlayPermission = Settings.canDrawOverlays(context)
                                 hasNotificationPermission = checkNotificationPermission(context)
+                                hasBatteryUnrestricted = isIgnoringBatteryOptimizations(context)
                             }
                         }
                         lifecycleOwner.lifecycle.addObserver(observer)
@@ -110,10 +115,13 @@ class MainActivity : ComponentActivity() {
                         contract = ActivityResultContracts.StartActivityForResult()
                     ) { result ->
                         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                            val resume = CaptureStateHolder.state.value.isRunning &&
+                                CaptureStateHolder.state.value.isPausedNeedsPermission
                             val startIntent = Intent(context, CaptureService::class.java).apply {
                                 action = CaptureService.ACTION_START
                                 putExtra(CaptureService.EXTRA_RESULT_CODE, result.resultCode)
                                 putExtra(CaptureService.EXTRA_RESULT_DATA, result.data)
+                                putExtra(CaptureService.EXTRA_RESUME_SESSION, resume)
                             }
                             ContextCompat.startForegroundService(context, startIntent)
                         } else {
@@ -152,6 +160,19 @@ class MainActivity : ComponentActivity() {
                     val requestNotificationPermission = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+
+                    val requestBatteryUnrestricted = {
+                        try {
+                            val intent = Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            context.startActivity(intent)
+                        } catch (_: Throwable) {
+                            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            context.startActivity(fallback)
                         }
                     }
 
@@ -308,6 +329,7 @@ class MainActivity : ComponentActivity() {
                             captureState = captureState,
                             hasOverlayPermission = hasOverlayPermission,
                             hasNotificationPermission = hasNotificationPermission,
+                            hasBatteryUnrestricted = hasBatteryUnrestricted,
                             hasUpdateAvailable = updateState is Updater.State.Available,
                             onCheckUpdate = {
                                 showUpdateDialog = true
@@ -319,7 +341,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onRequestOverlayPermission = requestOverlayPermission,
                             onRequestNotificationPermission = requestNotificationPermission,
+                            onRequestBatteryUnrestricted = requestBatteryUnrestricted,
                             onStartCapture = startCapture,
+                            onResumeCapture = startCapture,
                             onStopCapture = stopCapture,
                             onOpenCard = { card -> activeReviewCardId = card.id },
                             onMarkReviewed = { cardId ->
@@ -382,5 +406,10 @@ class MainActivity : ComponentActivity() {
         } else {
             true
         }
+    }
+
+    private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 }

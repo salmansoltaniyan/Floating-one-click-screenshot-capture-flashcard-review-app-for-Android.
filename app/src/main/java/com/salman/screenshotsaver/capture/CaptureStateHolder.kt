@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class CaptureSessionState(
     val isRunning: Boolean = false,
+    val isPausedNeedsPermission: Boolean = false,
     val activeCardId: Long? = null,
     val activeCardNumber: Int? = null,
     val activeImageCount: Int = 0,

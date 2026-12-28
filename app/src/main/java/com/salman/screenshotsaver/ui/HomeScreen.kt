@@ -85,11 +85,14 @@ fun HomeScreen(
     captureState: CaptureSessionState,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
+    hasBatteryUnrestricted: Boolean,
     hasUpdateAvailable: Boolean,
     onCheckUpdate: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onRequestBatteryUnrestricted: () -> Unit,
     onStartCapture: () -> Unit,
+    onResumeCapture: () -> Unit,
     onStopCapture: () -> Unit,
     onOpenCard: (QuestionCard) -> Unit,
     onMarkReviewed: (cardId: Long) -> Unit,
@@ -232,9 +235,12 @@ fun HomeScreen(
                 captureState = captureState,
                 hasOverlayPermission = hasOverlayPermission,
                 hasNotificationPermission = hasNotificationPermission,
+                hasBatteryUnrestricted = hasBatteryUnrestricted,
                 onRequestOverlayPermission = onRequestOverlayPermission,
                 onRequestNotificationPermission = onRequestNotificationPermission,
+                onRequestBatteryUnrestricted = onRequestBatteryUnrestricted,
                 onStartCapture = onStartCapture,
+                onResumeCapture = onResumeCapture,
                 onStopCapture = onStopCapture
             )
 
@@ -523,32 +529,95 @@ private fun SessionControlCard(
     captureState: CaptureSessionState,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
+    hasBatteryUnrestricted: Boolean,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onRequestBatteryUnrestricted: () -> Unit,
     onStartCapture: () -> Unit,
+    onResumeCapture: () -> Unit,
     onStopCapture: () -> Unit
 ) {
+    val isPaused = captureState.isRunning && captureState.isPausedNeedsPermission
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (captureState.isRunning) {
-                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.surface
+            containerColor = when {
+                isPaused -> Color(0xFFF59E0B).copy(alpha = 0.14f)
+                captureState.isRunning -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.surface
             }
         ),
-        border = if (captureState.isRunning) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
-        } else {
-            null
+        border = when {
+            isPaused -> BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f))
+            captureState.isRunning -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+            else -> null
         },
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            if (captureState.isRunning) {
+            if (isPaused) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFF59E0B))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "آماده ادامه (بعد از قفل صفحه)",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        val status = if (captureState.activeCardNumber == null) {
+                            "برای ادامه ضبط، روی دکمه شناور یا «ادامه» بزنید"
+                        } else {
+                            "کارت فعال: #${captureState.activeCardNumber} (${captureState.activeImageCount} عکس)"
+                        }
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onResumeCapture,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF16A34A),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_play),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("ادامه ضبط", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onStopCapture,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("توقف")
+                    }
+                }
+            } else if (captureState.isRunning) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -595,21 +664,22 @@ private fun SessionControlCard(
                     }
                 }
             } else {
-                if (!hasOverlayPermission || !hasNotificationPermission) {
+                if (!hasOverlayPermission || !hasNotificationPermission || !hasBatteryUnrestricted) {
                     Text(
-                        text = "مجوزهای لازم قبل از شروع:",
+                        text = "تنظیمات پیشنهادی برای ماندن دکمه روی صفحه:",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (!hasOverlayPermission) {
                             FilledTonalButton(
                                 onClick = onRequestOverlayPermission,
-                                modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text("نمایش روی اپ‌ها", fontSize = 12.sp, maxLines = 1)
@@ -618,10 +688,17 @@ private fun SessionControlCard(
                         if (!hasNotificationPermission) {
                             OutlinedButton(
                                 onClick = onRequestNotificationPermission,
-                                modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("اعلان (پیشنهادی)", fontSize = 12.sp, maxLines = 1)
+                                Text("اعلان", fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                        if (!hasBatteryUnrestricted) {
+                            OutlinedButton(
+                                onClick = onRequestBatteryUnrestricted,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("بدون محدودیت باتری", fontSize = 12.sp, maxLines = 1)
                             }
                         }
                     }
